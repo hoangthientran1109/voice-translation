@@ -44,6 +44,7 @@ select{flex:1;min-width:0;padding:11px 10px;border-radius:12px;border:1px solid 
 textarea.txt{width:100%;border:0;background:transparent;color:var(--tx);font-family:inherit;font-size:19px;resize:none;outline:none;padding:0;display:block;height:110px}
 .ph{color:var(--mu)}
 .mini{border:1px solid var(--bd);background:transparent;color:var(--mu);border-radius:10px;padding:5px 11px;font-size:13px}
+.mini.rst{color:var(--rec);border-color:var(--rec)}
 .dock{padding:6px 16px 12px;display:flex;flex-direction:column;align-items:center;gap:8px}
 .status{font-size:13px;color:var(--mu);min-height:20px;text-align:center;max-width:520px}
 .status.err{color:var(--rec)}
@@ -111,6 +112,7 @@ textarea.txt{width:100%;border:0;background:transparent;color:var(--tx);font-fam
 </div>
 <div class="dock">
 <div class="status">Chạm micro để bắt đầu nói</div>
+<button class="mini rst" hidden>↺ Xóa và nói lại</button>
 <button class="mic" id="mic" aria-label="Bắt đầu nói">🎙</button>
 </div>
 </section>
@@ -122,6 +124,7 @@ textarea.txt{width:100%;border:0;background:transparent;color:var(--tx);font-fam
 </div>
 <div class="dock">
 <div class="status">Chạm micro của bên đang nói</div>
+<button class="mini rst" hidden>↺ Xóa và nói lại</button>
 <div class="cmics"><button class="cmic" id="micA">🎙</button><button class="cmic b" id="micB">🎙</button></div>
 <button class="mini" id="clrChat">Xóa hội thoại</button>
 </div>
@@ -146,6 +149,7 @@ textarea.txt{width:100%;border:0;background:transparent;color:var(--tx);font-fam
 <div>
 <h2>Cài đặt</h2>
 <div class="row"><span>Tự đọc to bản dịch</span><input type="checkbox" id="spkTg"></div>
+<div class="row"><span>Luôn dùng giọng đọc online (Google). Bật nếu máy đọc sai hoặc không ra tiếng.</span><input type="checkbox" id="onTg"></div>
 <div class="row" style="display:block">
 <div>OpenAI API key (không bắt buộc)</div>
 <div class="note">Dùng khi nhận diện giọng nói của Safari không chạy trên iPhone, đặc biệt khi mở từ màn hình chính. Khi có key, app ghi âm rồi gửi lên Whisper để chuyển thành chữ, hoạt động ổn định trên iPhone. Key chỉ lưu trong máy bạn, không gửi đi đâu khác ngoài OpenAI. Mỗi phút ghi âm tốn khoảng 0,006 USD.</div>
@@ -163,9 +167,9 @@ const lname=c=>(LANGS.find(l=>l[0]===c)||LANGS[0])[2];
 const bcp=c=>(LANGS.find(l=>l[0]===c)||LANGS[0])[1];
 const ld=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}};
 const sv=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const S=Object.assign({from:"vi",to:"en",speak:true,key:""},ld("vt-set",{}));
+const S=Object.assign({from:"vi",to:"en",speak:true,key:"",online:false},ld("vt-set",{}));
 let hist=ld("vt-hist",[]);
-const persist=()=>sv("vt-set",{from:S.from,to:S.to,speak:S.speak,key:S.key});
+const persist=()=>sv("vt-set",{from:S.from,to:S.to,speak:S.speak,key:S.key,online:S.online});
 const from=$("from"),to=$("to"),src=$("src"),out=$("out"),chat=$("chat");
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 const standalone=navigator.standalone||matchMedia("(display-mode: standalone)").matches;
@@ -192,6 +196,8 @@ function setUI(){
     b.textContent=rec===k?"⏹ Kết thúc":"🎙 "+lname(k==="A"?S.from:S.to);
   });
   from.disabled=to.disabled=$("swap").disabled=busy;
+  src.readOnly=rec==="tr";
+  document.querySelectorAll(".rst").forEach(b=>b.hidden=!rec);
 }
 function startTimer(){
   const t0=Date.now();clearInterval(tick);
@@ -228,6 +234,7 @@ function webRec(lang,ui){
   r.onerror=e=>{if(["not-allowed","service-not-allowed","audio-capture","network","language-not-supported"].includes(e.error)){on=false;ui.error(e.error)}};
   return{
     start(){on=true;r.start()},
+    reset(){fin="";par="";try{r.abort()}catch(e){}}, // bỏ phần đã nói, onend sẽ tự bật lại phiên mới
     stop(){return new Promise(res=>{on=false;r.onend=()=>res(done());try{r.stop()}catch(e){res(done())}setTimeout(()=>res(done()),1000)})}
   };
 }
@@ -247,12 +254,21 @@ async function whisper(blob,lang,key){
 }
 function whisperRec(lang,ui,key){
   let mr,stream,chunks=[];const mime=pickMime();
+  const newMr=()=>{
+    mr=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);
+    mr.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+    mr.start(1000);
+  };
   return{
     async start(){
       stream=await navigator.mediaDevices.getUserMedia({audio:true});
-      mr=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);
-      mr.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
-      mr.start(1000);
+      newMr();
+    },
+    reset(){
+      if(!mr)return;chunks=[];
+      mr.onstop=null;mr.ondataavailable=null;
+      try{mr.stop()}catch(e){}
+      newMr();
     },
     stop(){return new Promise(res=>{
       if(!mr){res("");return}
@@ -269,16 +285,50 @@ function whisperRec(lang,ui,key){
 /* ---------- Đọc to ---------- */
 let voices=[];
 if("speechSynthesis" in window){const lv=()=>{voices=speechSynthesis.getVoices()};lv();speechSynthesis.onvoiceschanged=lv}
-function unlockTTS(){try{const u=new SpeechSynthesisUtterance("");u.volume=0;speechSynthesis.speak(u)}catch(e){}}
+const player=new Audio();let playId=0;
+const SILENT="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+function unlockTTS(){
+  try{const u=new SpeechSynthesisUtterance("");u.volume=0;speechSynthesis.speak(u)}catch(e){}
+  try{player.src=SILENT;const p=player.play();if(p&&p.catch)p.catch(()=>{})}catch(e){} // mở khóa phát âm thanh trên iPhone
+}
+function stopSpeak(){playId++;try{player.pause()}catch(e){}try{speechSynthesis.cancel()}catch(e){}}
+const prefix=lang=>bcp(lang).toLowerCase().slice(0,2);
+const localVoice=lang=>{
+  const b=bcp(lang).toLowerCase();
+  return voices.find(v=>v.lang.replace("_","-").toLowerCase()===b)||voices.find(v=>v.lang.toLowerCase().startsWith(prefix(lang)));
+};
 function speak(text,lang){
-  if(!("speechSynthesis" in window)||!text)return;
+  if(!text)return;
+  stopSpeak();
+  const v="speechSynthesis" in window&&!S.online?localVoice(lang):null;
+  if(!v){speakOnline(text,lang);return} // máy không có giọng cho ngôn ngữ này: dùng giọng online
   try{
-    speechSynthesis.cancel();
-    const u=new SpeechSynthesisUtterance(text),b=bcp(lang).toLowerCase();u.lang=bcp(lang);
-    const v=voices.find(v=>v.lang.replace("_","-").toLowerCase()===b)||voices.find(v=>v.lang.toLowerCase().startsWith(b.slice(0,2)));
-    if(v)u.voice=v;
+    const u=new SpeechSynthesisUtterance(text);u.lang=bcp(lang);u.voice=v;
+    u.onerror=()=>speakOnline(text,lang);
     speechSynthesis.speak(u);
-  }catch(e){}
+  }catch(e){speakOnline(text,lang)}
+}
+async function speakOnline(text,lang){
+  const id=++playId,tl=lang.split("-")[0]==="zh"?"zh-CN":lang.split("-")[0];
+  const parts=[];
+  for(const c of chunks(text,170)){
+    let s=c.trim();
+    while(s.length>170){let i=s.lastIndexOf(" ",170);if(i<50)i=170;parts.push(s.slice(0,i));s=s.slice(i).trim()}
+    if(s)parts.push(s);
+  }
+  for(const p of parts){
+    if(id!==playId)return;
+    try{
+      await new Promise((res,rej)=>{
+        player.onended=res;player.onerror=()=>rej(new Error("tts"));
+        player.src="https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl="+encodeURIComponent(tl)+"&q="+encodeURIComponent(p);
+        const pr=player.play();if(pr&&pr.catch)pr.catch(rej);
+      });
+    }catch(e){
+      if(id===playId)msg("Không đọc to được tiếng "+lname(lang)+". Máy chưa có giọng đọc này và giọng online không tải được (cần có mạng).",true);
+      return;
+    }
+  }
 }
 
 /* ---------- Dịch ---------- */
@@ -376,7 +426,7 @@ $("clrChat").onclick=()=>{chat.querySelectorAll(".bub").forEach(b=>b.remove());$
 function begin(kind){
   if(sess)return;
   if(!navigator.onLine){msg("Đang offline. Cần có mạng để nhận diện giọng nói và dịch.",true);return}
-  unlockTTS();
+  stopSpeak();unlockTTS();
   const lang=kind==="B"?S.to:S.from;
   if(kind==="tr"){src.value="";setOut("")}
   const ui={live:t=>{if(kind==="tr")src.value=t},error:c=>fail(c)};
@@ -401,6 +451,13 @@ async function end(){
 $("mic").onclick=()=>sess?end():begin("tr");
 $("micA").onclick=()=>sess?end():begin("A");
 $("micB").onclick=()=>sess?end():begin("B");
+function resetRec(){
+  const s=sess;if(!s||s.stopping)return;
+  try{s.rec.reset()}catch(e){}
+  if(s.kind==="tr")src.value="";
+  startTimer();
+}
+document.querySelectorAll(".rst").forEach(b=>b.onclick=resetRec);
 
 /* ---------- Tab, cài đặt, tiện ích ---------- */
 function tab(n){
@@ -411,8 +468,8 @@ function tab(n){
   msg(n==="tr"?"Chạm micro để bắt đầu nói":n==="cv"?"Chạm micro của bên đang nói":"");
 }
 ["tr","cv","hi"].forEach(k=>$("t-"+k).onclick=()=>tab(k));
-$("gear").onclick=()=>{$("spkTg").checked=S.speak;$("keyIn").value=S.key;$("sheet").hidden=false};
-const closeSheet=()=>{S.speak=$("spkTg").checked;S.key=$("keyIn").value.trim();persist();$("sheet").hidden=true};
+$("gear").onclick=()=>{$("spkTg").checked=S.speak;$("onTg").checked=S.online;$("keyIn").value=S.key;$("sheet").hidden=false};
+const closeSheet=()=>{S.speak=$("spkTg").checked;S.online=$("onTg").checked;S.key=$("keyIn").value.trim();persist();$("sheet").hidden=true};
 $("sheetX").onclick=closeSheet;
 $("sheet").onclick=e=>{if(e.target.id==="sheet")closeSheet()};
 function copy(t,btn){
