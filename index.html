@@ -150,6 +150,7 @@ textarea.txt{width:100%;border:0;background:transparent;color:var(--tx);font-fam
 <h2>Cài đặt</h2>
 <div class="row"><span>Tự đọc to bản dịch</span><input type="checkbox" id="spkTg"></div>
 <div class="row"><span>Luôn dùng giọng đọc online (Google). Bật nếu máy đọc sai hoặc không ra tiếng.</span><input type="checkbox" id="onTg"></div>
+<div class="row"><span>Tự thêm dấu câu và dấu hỏi vào chữ vừa nói</span><input type="checkbox" id="pcTg"></div>
 <div class="row" style="display:block">
 <div>OpenAI API key (không bắt buộc)</div>
 <div class="note">Dùng khi nhận diện giọng nói của Safari không chạy trên iPhone, đặc biệt khi mở từ màn hình chính. Khi có key, app ghi âm rồi gửi lên Whisper để chuyển thành chữ, hoạt động ổn định trên iPhone. Key chỉ lưu trong máy bạn, không gửi đi đâu khác ngoài OpenAI. Mỗi phút ghi âm tốn khoảng 0,006 USD.</div>
@@ -167,9 +168,9 @@ const lname=c=>(LANGS.find(l=>l[0]===c)||LANGS[0])[2];
 const bcp=c=>(LANGS.find(l=>l[0]===c)||LANGS[0])[1];
 const ld=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}};
 const sv=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const S=Object.assign({from:"vi",to:"en",speak:true,key:"",online:false},ld("vt-set",{}));
+const S=Object.assign({from:"vi",to:"en",speak:true,key:"",online:false,punct:true},ld("vt-set",{}));
 let hist=ld("vt-hist",[]);
-const persist=()=>sv("vt-set",{from:S.from,to:S.to,speak:S.speak,key:S.key,online:S.online});
+const persist=()=>sv("vt-set",{from:S.from,to:S.to,speak:S.speak,key:S.key,online:S.online,punct:S.punct});
 const from=$("from"),to=$("to"),src=$("src"),out=$("out"),chat=$("chat");
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 const standalone=navigator.standalone||matchMedia("(display-mode: standalone)").matches;
@@ -217,24 +218,88 @@ function fail(code){
   msg(m,true);
 }
 
+/* ---------- Tự thêm dấu câu ---------- */
+const NOCASE=["zh","ja","ko","th"];
+function isQ(t,lang){
+  const s=t.toLowerCase().replace(/[\s.,!?…。，？！]+$/,"").trim(),c=lang.split("-")[0];
+  if(!s)return false;
+  switch(c){
+    case"vi":{
+      if(/(^|\s)(không|chưa|nhỉ|hả|hử|chứ|à)$/.test(s))return true;
+      if(/^(ai|cái gì|tại sao|vì sao|làm sao|bao giờ|khi nào|bao nhiêu|có phải|liệu|bao lâu|như thế nào|thế nào)(\s|$)/.test(s))return true;
+      const neg=/(^|\s)(không|chẳng|chả)(\s|$)/.test(s);
+      return !neg&&/(^|\s)(ai|gì|nào|đâu|sao|mấy|bao nhiêu|bao giờ|bao lâu|khi nào)$/.test(s);
+    }
+    case"en":return /^(who|whom|whose|what|where|when|why|how|which|do|does|did|is|are|am|was|were|can|could|would|will|should|shall|isn't|aren't|don't|doesn't|didn't|won't|can't|couldn't|wouldn't|shouldn't|wasn't|weren't|haven't|hasn't)(\s|$)/.test(s)||/^(have|has|had)\s+(you|i|we|they|he|she|it|there|anyone)(\s|$)/.test(s);
+    case"zh":return /(吗|呢|什么|怎么|怎样|谁|哪|几|多少|为什么|是不是|有没有)$/.test(s);
+    case"ja":return /(か|かな|でしょうか)$/.test(s);
+    case"ko":return /(까|니|나요|가요|죠|냐|까요)$/.test(s);
+    case"fr":return /^(est-ce|qu'|que|qui|où|quand|pourquoi|comment|combien|quel|quelle)/.test(s);
+    case"de":return /^(wer|was|wo|wann|warum|wie|welche|welcher|ist|sind|hast|haben|kann|können|willst|wollen|gibt)(\s|$)/.test(s);
+    case"es":return /^(qué|quién|quiénes|dónde|cuándo|por qué|cómo|cuánto|cuántos|cuál|cuáles)(\s|$)/.test(s);
+    case"pt":return /^(o que|quem|onde|quando|por que|como|quanto|qual|quais)(\s|$)/.test(s);
+    case"it":return /^(che|chi|dove|quando|perché|come|quanto|quale|cosa)(\s|$)/.test(s);
+    case"ru":return /^(кто|что|где|когда|почему|как|сколько|какой|какая|зачем|куда|откуда)(\s|$)/.test(s);
+    case"id":return /^(apa|siapa|di mana|dimana|kapan|mengapa|kenapa|bagaimana|berapa|apakah)(\s|$)/.test(s);
+    case"th":return /(ไหม|มั้ย|หรือเปล่า|เหรอ|หรือไม่)$/.test(s);
+  }
+  return false;
+}
+// Mỗi đoạn trình duyệt nghe được (ngắt theo lúc bạn dừng nói) được gắn dấu: ? nếu là câu hỏi, dấu chấm nếu đoạn dài hoặc cuối câu, còn lại là dấu phẩy
+function fixPunct(segs,lang){
+  const c=lang.split("-")[0],fw=c==="zh"||c==="ja",cased=!NOCASE.includes(c);
+  const list=segs.map(x=>x.trim()).filter(Boolean);
+  if(c==="th")return list.join(" ");
+  const M=fw?{",":"，",".":"。","?":"？"}:{",":",",".":".","?":"?"};
+  const parts=[];let start=true;
+  list.forEach((raw,i)=>{
+    const last=i===list.length-1;
+    let s=raw,mark="";
+    const m=s.match(/[.,!?…。，？！]+$/);
+    if(m){mark=m[0];s=s.slice(0,-mark.length).trim()}
+    if(!s)return;
+    const q=isQ(s,lang);
+    const long=fw?s.length>=18:s.split(/\s+/).length>=10;
+    let end;
+    if(q)end=M["?"];
+    else if(/[.!?。？！…]/.test(mark))end=mark;
+    else if(last||long)end=M["."];
+    else end=M[","];
+    if(cased&&start)s=s.charAt(0).toUpperCase()+s.slice(1);
+    if(c==="es"&&q)s="¿"+s;
+    parts.push(s+end);
+    start=/[.!?。？！…]/.test(end);
+  });
+  return parts.join(fw?"":" ");
+}
+// Whisper đã tự có dấu câu; chỉ bổ sung nếu thiếu dấu cuối hoặc câu hỏi bị kết thúc bằng dấu chấm
+function finishText(t,lang){
+  if(!t||!S.punct)return t;
+  if(!/[.!?。？！…]\s*$/.test(t))return fixPunct([t],lang);
+  const m=t.match(/^([\s\S]*?)([^.!?。？！…]+)([.。])\s*$/);
+  if(m&&isQ(m[2].trim(),lang))return m[1]+m[2]+(m[3]==="。"?"？":"?");
+  return t;
+}
+
 /* ---------- Nhận diện giọng nói ---------- */
 function webRec(lang,ui){
-  let fin="",par="",on=false;const r=new SR();
+  let fin="",par="",on=false,segs=[];const r=new SR();
   r.lang=bcp(lang);r.continuous=true;r.interimResults=true;
-  const done=()=>{if(par){fin+=(fin?" ":"")+par.trim();par=""}return fin.trim()};
+  const flush=()=>{if(par.trim()){fin+=(fin?" ":"")+par.trim();segs.push(par.trim())}par=""};
+  const done=()=>{flush();return S.punct?fixPunct(segs,lang):fin.trim()};
   r.onresult=ev=>{
     let p="";
     for(let i=ev.resultIndex;i<ev.results.length;i++){
       const x=ev.results[i];
-      if(x.isFinal)fin+=(fin?" ":"")+x[0].transcript.trim();else p+=x[0].transcript;
+      if(x.isFinal){const t=x[0].transcript.trim();if(t){fin+=(fin?" ":"")+t;segs.push(t)}}else p+=x[0].transcript;
     }
     par=p;ui.live((fin+(par?" "+par:"")).trim());
   };
-  r.onend=()=>{if(on){done();ui.live(fin);try{r.start()}catch(e){}}}; // tự bật lại để nói bao lâu cũng được
+  r.onend=()=>{if(on){flush();ui.live(fin);try{r.start()}catch(e){}}}; // tự bật lại để nói bao lâu cũng được
   r.onerror=e=>{if(["not-allowed","service-not-allowed","audio-capture","network","language-not-supported"].includes(e.error)){on=false;ui.error(e.error)}};
   return{
     start(){on=true;r.start()},
-    reset(){fin="";par="";try{r.abort()}catch(e){}}, // bỏ phần đã nói, onend sẽ tự bật lại phiên mới
+    reset(){fin="";par="";segs=[];try{r.abort()}catch(e){}}, // bỏ phần đã nói, onend sẽ tự bật lại phiên mới
     stop(){return new Promise(res=>{on=false;r.onend=()=>res(done());try{r.stop()}catch(e){res(done())}setTimeout(()=>res(done()),1000)})}
   };
 }
@@ -275,7 +340,7 @@ function whisperRec(lang,ui,key){
       mr.onstop=async()=>{
         stream.getTracks().forEach(t=>t.stop());
         const blob=new Blob(chunks,{type:mr.mimeType||mime||"audio/webm"});
-        try{res(await whisper(blob,lang,key))}catch(e){ui.error("whisper:"+(e.message||"Lỗi nhận diện."));res("")}
+        try{res(finishText(await whisper(blob,lang,key),lang))}catch(e){ui.error("whisper:"+(e.message||"Lỗi nhận diện."));res("")}
       };
       try{mr.stop()}catch(e){res("")}
     })}
@@ -468,8 +533,8 @@ function tab(n){
   msg(n==="tr"?"Chạm micro để bắt đầu nói":n==="cv"?"Chạm micro của bên đang nói":"");
 }
 ["tr","cv","hi"].forEach(k=>$("t-"+k).onclick=()=>tab(k));
-$("gear").onclick=()=>{$("spkTg").checked=S.speak;$("onTg").checked=S.online;$("keyIn").value=S.key;$("sheet").hidden=false};
-const closeSheet=()=>{S.speak=$("spkTg").checked;S.online=$("onTg").checked;S.key=$("keyIn").value.trim();persist();$("sheet").hidden=true};
+$("gear").onclick=()=>{$("spkTg").checked=S.speak;$("onTg").checked=S.online;$("pcTg").checked=S.punct;$("keyIn").value=S.key;$("sheet").hidden=false};
+const closeSheet=()=>{S.speak=$("spkTg").checked;S.online=$("onTg").checked;S.punct=$("pcTg").checked;S.key=$("keyIn").value.trim();persist();$("sheet").hidden=true};
 $("sheetX").onclick=closeSheet;
 $("sheet").onclick=e=>{if(e.target.id==="sheet")closeSheet()};
 function copy(t,btn){
