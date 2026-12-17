@@ -189,6 +189,9 @@ textarea.txt{width:100%;border:0;background:transparent;color:var(--tx);font-fam
 .sug button{border:1px solid var(--ac);background:transparent;color:var(--act);border-radius:14px;padding:6px 10px;font-size:13px;text-align:left}
 .fb{font-size:13px;margin-top:6px;padding:6px 8px;border-radius:10px;background:rgba(0,0,0,.14);white-space:pre-wrap}
 .wpop{margin-top:8px;padding:8px 10px;border-radius:12px;background:var(--bg);border:1px solid var(--bd);font-size:14px;text-align:left}
+.mic.wait{background:#d99a00;animation:none}
+.lvlbox{width:160px;height:6px;border-radius:99px;background:var(--bd);overflow:hidden}
+.lvlbox i{display:block;height:100%;width:0;background:var(--ac3);transition:width .08s}
 </style>
 </head>
 <body>
@@ -230,6 +233,7 @@ textarea.txt{width:100%;border:0;background:transparent;color:var(--tx);font-fam
 </div>
 <div class="dock">
 <div class="status"></div>
+<div class="lvlbox" hidden><i></i></div>
 <button class="mini rst" hidden>↺ Xóa và nói lại</button>
 <div class="microw"><button class="rbtn" id="camBtn" aria-label="Dịch ảnh">📷</button><button class="mic" id="mic" aria-label="Bắt đầu nói">🎙</button><button class="rbtn sp" tabindex="-1" aria-hidden="true"></button></div>
 </div>
@@ -242,6 +246,7 @@ textarea.txt{width:100%;border:0;background:transparent;color:var(--tx);font-fam
 </div>
 <div class="dock">
 <div class="status"></div>
+<div class="lvlbox" hidden><i></i></div>
 <button class="mini rst" hidden>↺ Xóa và nói lại</button>
 <div class="cmics"><button class="cmic" id="micA">🎙</button><button class="cmic b" id="micB">🎙</button></div>
 <button class="mini" id="clrChat">Xóa hội thoại</button>
@@ -361,12 +366,16 @@ textarea.txt{width:100%;border:0;background:transparent;color:var(--tx);font-fam
 <div class="row"><span>Tự đọc to bản dịch</span><input type="checkbox" id="spkTg"></div>
 <div class="row"><span>Luôn dùng giọng đọc online (Google). Bật nếu máy đọc sai hoặc không ra tiếng.</span><input type="checkbox" id="onTg"></div>
 <div class="row"><span>Tự thêm dấu câu và dấu hỏi vào chữ vừa nói</span><input type="checkbox" id="pcTg"></div>
+<div class="row"><span>Giọng tiếng Anh khi nhận diện và đọc</span><select id="enSel" style="width:auto"><option value="en-US">Mỹ</option><option value="en-GB">Anh</option><option value="en-AU">Úc</option><option value="en-IN">Ấn Độ</option></select></div>
+<div class="row"><span>Tự chỉnh lỗi nhận diện bằng AI (cần key)</span><input type="checkbox" id="fxTg"></div>
+<div class="row"><span>Tự nhận ra ngôn ngữ đang nói (cần key)</span><input type="checkbox" id="auTg"></div>
 <div class="row"><span>Giao diện</span><select id="thSel" style="width:auto;max-width:55%"></select></div>
 <div class="row" style="display:block">
 <div>OpenAI API key (không bắt buộc)</div>
 <div class="note">Key mở khóa: nhận diện giọng nói ổn định trên iPhone, chọn mức lịch sự hoặc thân mật, dịch ảnh bằng camera và nhập vai hội thoại với AI. Key chỉ lưu trong máy bạn, chỉ gửi tới OpenAI. Ghi âm khoảng 0,006 USD mỗi phút, dịch có chọn mức lịch sự rất rẻ.</div>
 <input type="password" id="keyIn" placeholder="sk-…" autocomplete="off" autocapitalize="off" spellcheck="false">
 </div>
+<button class="btn alt" id="dgOpen">🛠 Kiểm tra giọng nói</button>
 <button class="btn alt" id="bkOpen">💾 Sao lưu và khôi phục</button>
 <button class="btn" id="sheetX">Xong</button>
 </div>
@@ -470,6 +479,19 @@ textarea.txt{width:100%;border:0;background:transparent;color:var(--tx);font-fam
 </div>
 </div>
 
+<!-- KIỂM TRA GIỌNG NÓI -->
+<div class="sheet" id="dgSheet" hidden>
+<div>
+<h2>🛠 Kiểm tra giọng nói</h2>
+<div class="note" id="dgInfo" style="white-space:pre-wrap"></div>
+<select id="dgLang" aria-label="Ngôn ngữ kiểm tra"></select>
+<div class="dock"><div class="status"></div><button class="mic" id="dgMic" aria-label="Kiểm tra">🎙</button></div>
+<div class="heard" id="dgHeard"></div>
+<div class="note" id="dgRes" style="white-space:pre-wrap;text-align:left"></div>
+<button class="btn alt" id="dgX">Đóng</button>
+</div>
+</div>
+
 <div class="toast" id="toast" hidden></div>
 
 <script>
@@ -487,12 +509,12 @@ const BYLANG={vi:"vietnam",en:"newyork","zh-CN":"beijing",ja:"tokyo",ko:"seoul",
 const $=id=>document.getElementById(id);
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
 const L=c=>LANGS.find(l=>l[0]===c)||LANGS[0];
-const lname=c=>L(c)[2],bcp=c=>L(c)[1],flag=c=>L(c)[3],ename=c=>L(c)[4];
+const lname=c=>L(c)[2],bcp=c=>c==="en"?(S.enV||"en-US"):L(c)[1],flag=c=>L(c)[3],ename=c=>L(c)[4];
 const ld=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}};
 const sv=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const S=Object.assign({from:"vi",to:"en",speak:true,key:"",online:false,punct:true,tone:"auto",theme:"auto",trip:null},ld("vt-set",{}));
+const S=Object.assign({from:"vi",to:"en",speak:true,key:"",online:false,punct:true,tone:"auto",theme:"auto",trip:null,enV:"en-US",fix:true,auto:false},ld("vt-set",{}));
 let hist=ld("vt-hist",[]),vocab=ld("vt-voc",[]),trips=ld("vt-trips",[]),custom=ld("vt-cust",[]),pins=ld("vt-pins",[]),pbc=ld("vt-pbc",{});
-const persist=()=>sv("vt-set",{from:S.from,to:S.to,speak:S.speak,key:S.key,online:S.online,punct:S.punct,tone:S.tone,theme:S.theme,trip:S.trip});
+const persist=()=>sv("vt-set",{from:S.from,to:S.to,speak:S.speak,key:S.key,online:S.online,punct:S.punct,tone:S.tone,theme:S.theme,trip:S.trip,enV:S.enV,fix:S.fix,auto:S.auto});
 const from=$("from"),to=$("to"),src=$("src"),out=$("out"),chat=$("chat");
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 const standalone=navigator.standalone||matchMedia("(display-mode: standalone)").matches;
@@ -532,24 +554,22 @@ $("seg").onclick=e=>{
 function msg(t,e){document.querySelectorAll(".status").forEach(s=>{s.textContent=t;s.className="status"+(e?" err":"")})}
 let sess=null,tick=null;
 function setUI(){
-  const rec=sess&&!sess.stopping?sess.kind:null,busy=!!sess;
-  $("mic").classList.toggle("rec",rec==="tr");
-  $("mic").textContent=rec==="tr"?"⏹":"🎙";
-  $("mic").disabled=busy&&rec!=="tr";
-  $("prMic").classList.toggle("rec",rec==="pr");
-  $("prMic").textContent=rec==="pr"?"⏹":"🎙";
-  $("prMic").disabled=busy&&rec!=="pr";
-  $("rpMic").classList.toggle("rec",rec==="rp");
-  $("rpMic").textContent=rec==="rp"?"⏹":"🎙";
-  $("rpMic").disabled=busy&&rec!=="rp";
-  $("camBtn").disabled=busy;
+  const rec=sess&&!sess.stopping?sess.kind:null,busy=!!sess,ready=!!(sess&&sess.ready);
+  const mark=(b,on,idle)=>{b.classList.toggle("rec",on&&ready);b.classList.toggle("wait",on&&!ready);b.textContent=on?(ready?"⏹":"⏳"):idle};
+  mark($("mic"),rec==="tr","🎙");$("mic").disabled=busy&&rec!=="tr";
+  mark($("prMic"),rec==="pr","🎙");$("prMic").disabled=busy&&rec!=="pr";
+  mark($("rpMic"),rec==="rp","🎙");$("rpMic").disabled=busy&&rec!=="rp";
+  mark($("dgMic"),rec==="dg","🎙");$("dgMic").disabled=busy&&rec!=="dg";
   ["A","B"].forEach(k=>{
-    const b=$("mic"+k);b.classList.toggle("rec",rec===k);b.disabled=busy&&rec!==k;
-    b.textContent=rec===k?"⏹ Kết thúc":flag(k==="A"?S.from:S.to)+" "+lname(k==="A"?S.from:S.to);
+    const b=$("mic"+k),lg=k==="A"?S.from:S.to;
+    mark(b,rec===k,flag(lg)+" "+lname(lg));b.disabled=busy&&rec!==k;
+    if(rec===k)b.textContent=ready?"⏹ Kết thúc":"⏳ Đang mở micro…";
   });
+  $("camBtn").disabled=busy;
   from.disabled=to.disabled=$("swap").disabled=busy;
   src.readOnly=rec==="tr";
-  document.querySelectorAll(".rst").forEach(b=>b.hidden=!(rec==="tr"||rec==="A"||rec==="B"));
+  document.querySelectorAll(".rst").forEach(b=>b.hidden=!(ready&&(rec==="tr"||rec==="A"||rec==="B")));
+  document.querySelectorAll(".lvlbox").forEach(b=>b.hidden=!(ready&&S.key&&rec));
 }
 function startTimer(){
   const t0=Date.now();clearInterval(tick);
@@ -561,7 +581,7 @@ function fail(code){
   sess=null;clearInterval(tick);setUI();
   let m="Không ghi âm được.";
   if(code==="not-allowed"||code==="service-not-allowed")
-    m=standalone&&ios?"Safari không cho nhận diện giọng nói khi mở từ màn hình chính. Hãy nhập OpenAI API key ở phần Cài đặt (⚙️) để dùng micro ổn định.":"Chưa có quyền micro. Hãy cho phép Micro trong cài đặt của trình duyệt hoặc iPhone.";
+    m=standalone&&ios?"Safari không cho nhận diện giọng nói khi mở từ màn hình chính. Hãy nhập OpenAI API key ở phần Cài đặt (⚙️) để dùng micro ổn định.":ios?"Chưa bật Đọc chính tả hoặc chưa cấp quyền. Trên iPhone: Cài đặt → Cài đặt chung → Bàn phím → bật Đọc chính tả, rồi cho phép Safari dùng Micro và Nhận dạng giọng nói. Hoặc nhập OpenAI key ở ⚙️.":"Chưa có quyền micro. Hãy cho phép Micro trong cài đặt của trình duyệt.";
   else if(code==="audio-capture")m="Không tìm thấy micro hoặc chưa cấp quyền micro.";
   else if(code==="network")m="Cần có mạng để nhận diện giọng nói.";
   else if(code==="language-not-supported")m="Máy chưa hỗ trợ nhận diện ngôn ngữ này.";
@@ -631,25 +651,59 @@ function finishText(t,lang){
 }
 
 /* ================= Nhận diện giọng nói ================= */
-function webRec(lang,ui){
-  let fin="",par="",on=false,segs=[];const r=new SR();
-  r.lang=bcp(lang);r.continuous=true;r.interimResults=true;
-  const flush=()=>{if(par.trim()){fin+=(fin?" ":"")+par.trim();segs.push(par.trim())}par=""};
-  const done=()=>{flush();return S.punct?fixPunct(segs,lang):fin.trim()};
-  r.onresult=ev=>{
-    let p="";
-    for(let i=ev.resultIndex;i<ev.results.length;i++){
-      const x=ev.results[i];
-      if(x.isFinal){const t=x[0].transcript.trim();if(t){fin+=(fin?" ":"")+t;segs.push(t)}}else p+=x[0].transcript;
+const normSeg=s=>s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu," ").replace(/\s+/g," ").trim();
+// Gộp các đoạn bị lặp hoặc dồn (lỗi thường gặp của Safari và Chrome trên điện thoại)
+function dedupeSegs(arr){
+  const out=[];
+  arr.forEach(s=>{
+    s=String(s).trim();if(!s)return;
+    const l=out.length?out[out.length-1]:null;
+    if(l){
+      const a=normSeg(l),b=normSeg(s),aw=a.split(" ").length,bw=b.split(" ").length;
+      if(a&&b.startsWith(a+" ")&&bw>aw){out[out.length-1]=s;return}
+      if(a===b&&bw>=3)return;
     }
-    par=p;ui.live((fin+(par?" "+par:"")).trim());
+    out.push(s);
+  });
+  return out;
+}
+function webRec(lang,ui){
+  let base=[],cur=[],interim="",on=false,metas=[];
+  const r=new SR();
+  r.lang=bcp(lang);r.continuous=true;r.interimResults=true;r.maxAlternatives=3;
+  const all=()=>dedupeSegs(base.concat(cur));
+  const live=()=>ui.live(all().concat(interim?[interim]:[]).join(" ").trim());
+  const flush=()=>{if(interim.trim())cur.push(interim.trim());interim="";base=base.concat(cur);cur=[]};
+  const done=()=>{
+    if(interim.trim()){cur.push(interim.trim());interim=""}
+    const segs=all();
+    return S.punct?fixPunct(segs,lang):segs.join(" ");
   };
-  r.onend=()=>{if(on){flush();ui.live(fin);try{r.start()}catch(e){}}};
+  r.onstart=()=>{if(ui.ready)ui.ready()};
+  // Dựng lại toàn bộ kết quả của phiên hiện tại mỗi lần, để không bị trùng lặp hay mất chữ
+  r.onresult=ev=>{
+    const fs=[];let ip="";
+    for(let i=0;i<ev.results.length;i++){
+      const x=ev.results[i];
+      if(x.isFinal){
+        const t=(x[0].transcript||"").trim();if(t)fs.push(t);
+        metas[i]={conf:x[0].confidence,alts:Array.from(x).map(a=>(a.transcript||"").trim())};
+      }else ip+=x[0].transcript;
+    }
+    cur=fs;interim=ip.trim();live();
+  };
+  r.onend=()=>{if(on){flush();live();setTimeout(()=>{if(on){try{r.start()}catch(e){}}},120)}}; // tự bật lại để nói bao lâu cũng được
   r.onerror=e=>{if(["not-allowed","service-not-allowed","audio-capture","network","language-not-supported"].includes(e.error)){on=false;ui.error(e.error)}};
   return{
     start(){on=true;r.start()},
-    reset(){fin="";par="";segs=[];try{r.abort()}catch(e){}},
-    stop(){return new Promise(res=>{on=false;r.onend=()=>res(done());try{r.stop()}catch(e){res(done())}setTimeout(()=>res(done()),1000)})}
+    reset(){base=[];cur=[];interim="";metas=[];try{r.abort()}catch(e){}},
+    info(){return{engine:"browser",metas}},
+    stop(){return new Promise(res=>{
+      on=false;let fin=false;
+      const fn=()=>{if(!fin){fin=true;res(done())}};
+      r.onend=fn;try{r.stop()}catch(e){fn()}
+      setTimeout(fn,2500); // chờ kết quả cuối từ dịch vụ nhận diện
+    })}
   };
 }
 function pickMime(){
@@ -657,40 +711,103 @@ function pickMime(){
   for(const m of["audio/mp4","audio/webm;codecs=opus","audio/webm","audio/ogg"])if(MediaRecorder.isTypeSupported(m))return m;
   return"";
 }
-async function whisper(blob,lang,key){
-  const ext=blob.type.includes("mp4")?"m4a":blob.type.includes("ogg")?"ogg":"webm";
-  const fd=new FormData();
-  fd.append("file",blob,"audio."+ext);fd.append("model","whisper-1");
-  fd.append("language",lang.split("-")[0]);fd.append("response_format","text");
-  const r=await fetch("https://api.openai.com/v1/audio/transcriptions",{method:"POST",headers:{Authorization:"Bearer "+key},body:fd});
-  if(!r.ok)throw new Error(r.status===401?"OpenAI API key không đúng.":r.status===429?"OpenAI báo hết hạn mức hoặc gửi quá nhanh.":"OpenAI báo lỗi "+r.status+".");
-  return(await r.text()).trim();
+// Giữ micro mở một lúc sau mỗi lần dùng để lần ghi tiếp theo bắt đầu ngay, không bị mất chữ đầu
+let micStream=null,micTimer=null;
+async function getMic(){
+  clearTimeout(micTimer);
+  if(micStream&&micStream.getTracks().every(t=>t.readyState==="live"))return micStream;
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error("Trình duyệt không cho dùng micro ở đây.");
+  micStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
+  return micStream;
 }
-function whisperRec(lang,ui,key){
-  let mr,stream,chunksA=[];const mime=pickMime();
+function releaseMicSoon(){
+  clearTimeout(micTimer);
+  micTimer=setTimeout(()=>{if(micStream){micStream.getTracks().forEach(t=>t.stop());micStream=null}},15000);
+}
+const WLANG={english:"en",vietnamese:"vi",chinese:"zh-CN",japanese:"ja",korean:"ko",french:"fr",german:"de",spanish:"es",portuguese:"pt",italian:"it",russian:"ru",thai:"th",indonesian:"id"};
+const httpErr=s=>new Error(s===401?"OpenAI API key không đúng.":s===429?"OpenAI báo hết hạn mức hoặc gửi quá nhanh.":"OpenAI báo lỗi "+s+".");
+let asrModel=null;
+async function transcribe(blob,lang,key,auto){
+  const ext=blob.type.includes("mp4")?"m4a":blob.type.includes("ogg")?"ogg":"webm";
+  const call=(model,withLang,fmt)=>{
+    const fd=new FormData();
+    fd.append("file",blob,"audio."+ext);fd.append("model",model);fd.append("response_format",fmt);
+    if(withLang)fd.append("language",lang.split("-")[0]);
+    return fetch("https://api.openai.com/v1/audio/transcriptions",{method:"POST",headers:{Authorization:"Bearer "+key},body:fd});
+  };
+  if(auto){ // tự nhận ngôn ngữ: whisper-1 trả về cả tên ngôn ngữ
+    const r=await call("whisper-1",false,"verbose_json");
+    if(!r.ok)throw httpErr(r.status);
+    const j=await r.json();
+    return{text:(j.text||"").trim(),lang:WLANG[String(j.language||"").toLowerCase()]||null};
+  }
+  const models=asrModel&&asrModel!=="whisper-1"?[asrModel,"whisper-1"]:asrModel?[asrModel]:["gpt-4o-transcribe","whisper-1"];
+  let status=0;
+  for(const m of models){
+    const r=await call(m,true,m==="whisper-1"?"text":"json");
+    if(r.ok){
+      asrModel=m;
+      const t=m==="whisper-1"?await r.text():(await r.json()).text;
+      return{text:String(t||"").trim(),lang:null};
+    }
+    status=r.status;if(status===401||status===429)break;
+  }
+  throw httpErr(status);
+}
+function whisperRec(lang,ui,key,auto){
+  let mr,stream,ctx,raf,peak=0,chunksA=[];const mime=pickMime();
+  const meter=()=>{
+    try{
+      const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
+      ctx=new AC();const node=ctx.createMediaStreamSource(stream),an=ctx.createAnalyser();an.fftSize=512;node.connect(an);
+      const buf=new Uint8Array(an.fftSize);
+      const loop=()=>{an.getByteTimeDomainData(buf);let m=0;for(let i=0;i<buf.length;i++){const v=Math.abs(buf[i]-128)/128;if(v>m)m=v}peak=Math.max(peak,m);if(ui.level)ui.level(m);raf=requestAnimationFrame(loop)};
+      loop();
+    }catch(e){}
+  };
+  const stopMeter=()=>{try{cancelAnimationFrame(raf)}catch(e){}try{if(ctx)ctx.close()}catch(e){}ctx=null;if(ui.level)ui.level(0)};
   const newMr=()=>{
-    mr=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);
+    mr=new MediaRecorder(stream,Object.assign(mime?{mimeType:mime}:{},{audioBitsPerSecond:96000}));
     mr.ondataavailable=e=>{if(e.data&&e.data.size)chunksA.push(e.data)};
     mr.start(1000);
   };
-  return{
-    async start(){stream=await navigator.mediaDevices.getUserMedia({audio:true});newMr()},
+  const self={
+    detected:null,
+    async start(){stream=await getMic();newMr();meter();if(ui.ready)ui.ready()},
     reset(){
-      if(!mr)return;chunksA=[];
+      if(!mr)return;chunksA=[];peak=0;
       mr.onstop=null;mr.ondataavailable=null;
       try{mr.stop()}catch(e){}
       newMr();
     },
+    info(){return{engine:"openai",peak}},
     stop(){return new Promise(res=>{
       if(!mr){res("");return}
       mr.onstop=async()=>{
-        stream.getTracks().forEach(t=>t.stop());
+        stopMeter();releaseMicSoon();
         const blob=new Blob(chunksA,{type:mr.mimeType||mime||"audio/webm"});
-        try{res(finishText(await whisper(blob,lang,key),lang))}catch(e){ui.error("whisper:"+(e.message||"Lỗi nhận diện."));res("")}
+        if(blob.size<1500){res("");return}
+        try{
+          const x=await transcribe(blob,lang,key,auto);
+          self.detected=x.lang;res(finishText(x.text,x.lang||lang));
+        }catch(e){ui.error("whisper:"+(e.message||"Lỗi nhận diện."));res("")}
       };
       try{mr.stop()}catch(e){res("")}
     })}
   };
+  return self;
+}
+// Dùng AI sửa lỗi nghe nhầm (từ đồng âm, dính chữ, thiếu dấu) mà không diễn đạt lại câu
+async function aiFix(text,lang){
+  if(!S.key||!S.fix||!text||text.length<4||!navigator.onLine)return text;
+  try{
+    const j=await gptJSON([
+      {role:"system",content:"You correct speech-recognition output. The speaker uses "+ename(lang)+" (accent may vary; the speaker may be a teacher or traveler). Fix ONLY likely recognition errors: misheard words (choose the word that makes sense in context), wrongly split or merged words, missing diacritics, and punctuation including question marks. Do NOT rephrase, translate, summarize, or add or remove content. If the text already looks correct, return it unchanged. Reply ONLY with JSON: {\"t\":\"...\"}"},
+      {role:"user",content:text}],{temperature:0,max_tokens:600});
+    const t=String(j.t||"").trim();
+    if(t&&t.length>=text.length*0.6&&t.length<=text.length*1.6)return t;
+  }catch(e){}
+  return text;
 }
 
 /* ================= Đọc to ================= */
@@ -1096,17 +1213,31 @@ function convTurn(kind,text){
 $("clrChat").onclick=()=>{chat.querySelectorAll(".bub").forEach(b=>b.remove());$("chatEmpty").hidden=false};
 
 /* ================= Ghi âm: bắt đầu / kết thúc ================= */
+const setLevel=v=>{const w=Math.min(100,Math.round(v*140))+"%";document.querySelectorAll(".lvlbox i").forEach(i=>i.style.width=w)};
 function begin(kind,opts){
   if(sess)return;
   if(!navigator.onLine){msg("Đang offline. Cần có mạng để nhận diện giọng nói và dịch.",true);return}
   stopSpeak();unlockTTS();
-  const lang=(kind==="pr"||kind==="rp")?opts.lang:kind==="B"?S.to:S.from;
+  const lang=(kind==="pr"||kind==="rp"||kind==="dg")?opts.lang:kind==="B"?S.to:S.from;
   if(kind==="tr"){src.value="";setOut("")}
   if(kind==="pr"){$("prHeard").textContent="";$("prRes").textContent=""}
-  const ui={live:t=>{if(kind==="tr")src.value=t;else if(kind==="pr")$("prHeard").textContent=t;else if(kind==="rp")$("rpIn").value=t},error:c=>fail(c)};
-  const rec=S.key?whisperRec(lang,ui,S.key):SR?webRec(lang,ui):null;
+  if(kind==="dg"){$("dgHeard").textContent="";$("dgRes").textContent=""}
+  const ui={
+    live:t=>{if(kind==="tr")src.value=t;else if(kind==="pr")$("prHeard").textContent=t;else if(kind==="rp")$("rpIn").value=t;else if(kind==="dg")$("dgHeard").textContent=t},
+    error:c=>fail(c),
+    ready:()=>{
+      if(!sess||sess.ready||sess.stopping)return;
+      sess.ready=true;sess.t0=Date.now();setUI();startTimer();
+      try{if(navigator.vibrate)navigator.vibrate(25)}catch(e){}
+    },
+    level:setLevel
+  };
+  const auto=!!(S.auto&&S.key&&(kind==="tr"||kind==="A"||kind==="B"));
+  const rec=S.key?whisperRec(lang,ui,S.key,auto):SR?webRec(lang,ui):null;
   if(!rec){msg("Trình duyệt này không hỗ trợ nhận diện giọng nói. Hãy dùng Safari hoặc Chrome, hoặc nhập OpenAI API key ở Cài đặt (⚙️).",true);return}
-  sess={kind,rec};setUI();startTimer();
+  sess={kind,rec,ready:false};setUI();
+  msg("Đang mở micro… chờ nút chuyển sang màu đỏ rồi hãy nói");
+  setTimeout(()=>{if(sess&&!sess.ready&&!sess.stopping)ui.ready()},2500); // phòng khi trình duyệt không báo sự kiện bắt đầu
   try{
     const p=rec.start();
     if(p&&p.catch)p.catch(e=>fail(e&&e.name==="NotAllowedError"?"not-allowed":"audio-capture"));
@@ -1115,15 +1246,75 @@ function begin(kind,opts){
 async function end(){
   const s=sess;if(!s||s.stopping)return;
   s.stopping=true;clearInterval(tick);setUI();msg(S.key?"Đang chuyển giọng nói thành chữ…":"Đang xử lý…");
+  const dur=s.t0?Math.round((Date.now()-s.t0)/1000):0;
   let text="";
   try{text=await s.rec.stop()}catch(e){}
+  if(s.kind==="dg"){sess=null;setUI();dgDone(s,text,dur);return}
+  let kind=s.kind;const det=s.rec.detected;
+  if(det&&text){
+    if(kind==="tr"){
+      if(det===S.to&&det!==S.from){[S.from,S.to]=[S.to,S.from];persist();refresh();toast("Nhận ra bạn đang nói "+lname(S.from)+", đã đổi chiều dịch")}
+      else if(det!==S.from&&det!==S.to)toast("Nhận ra tiếng "+lname(det)+", khác với ô TỪ. Hãy chọn đúng ngôn ngữ nếu dịch sai.");
+    }else if(kind==="A"||kind==="B"){
+      if(det===S.from)kind="A";else if(det===S.to)kind="B";
+    }
+  }
+  if(text&&(kind==="tr"||kind==="A"||kind==="B")&&S.fix&&S.key){
+    msg("Đang chỉnh lỗi nhận diện…");
+    text=await aiFix(text,kind==="B"?S.to:S.from);
+  }
   sess=null;setUI();
   if(!text){if(!s.failed)msg("Không nghe thấy gì. Hãy thử lại.",true);return}
-  if(s.kind==="tr"){src.value=text;await doTranslate()}
-  else if(s.kind==="pr"){$("prHeard").textContent=text;finishPractice(text)}
-  else if(s.kind==="rp"){$("rpIn").value="";await rpSend(text)}
-  else await convTurn(s.kind,text);
+  if(kind==="tr"){src.value=text;await doTranslate()}
+  else if(kind==="pr"){$("prHeard").textContent=text;finishPractice(text)}
+  else if(kind==="rp"){$("rpIn").value="";await rpSend(text)}
+  else await convTurn(kind,text);
 }
+/* ---- Kiểm tra giọng nói ---- */
+function dgOpen(){
+  $("dgLang").value=S.from;$("dgHeard").textContent="";$("dgRes").textContent="";
+  const lines=[
+    "Bộ nhận diện: "+(S.key?"OpenAI "+(asrModel||"gpt-4o-transcribe"):SR?"Trình duyệt ("+(ios?"Safari trên iPhone":"Chrome, Edge hoặc Safari")+")":"không có"),
+    "Đang mở bằng: "+(standalone?"app trên màn hình chính":"trình duyệt"),
+    "Mạng: "+(navigator.onLine?"có":"không"),
+    "Giọng tiếng Anh: "+S.enV,
+    "Tự chỉnh lỗi bằng AI: "+(S.key&&S.fix?"bật":"tắt")+" · Tự nhận ngôn ngữ: "+(S.key&&S.auto?"bật":"tắt")
+  ];
+  $("dgInfo").textContent=lines.join("\n");
+  try{
+    navigator.permissions.query({name:"microphone"}).then(p=>{
+      $("dgInfo").textContent=lines.concat("Quyền micro: "+({granted:"đã cho phép",denied:"đang bị chặn",prompt:"chưa hỏi"}[p.state]||p.state)).join("\n");
+    }).catch(()=>{});
+  }catch(e){}
+  $("dgSheet").hidden=false;
+}
+function dgDone(s,text,dur){
+  $("dgHeard").textContent=text||"(không có chữ nào)";
+  const info=s.rec.info?s.rec.info():{},out=[];
+  out.push("Ghi "+dur+" giây, nhận được "+(text?text.split(/\s+/).filter(Boolean).length:0)+" từ.");
+  if(info.engine==="browser"){
+    const c=(info.metas||[]).filter(m=>m&&typeof m.conf==="number"&&m.conf>0);
+    if(c.length){
+      const avg=c.reduce((a,m)=>a+m.conf,0)/c.length;
+      out.push("Độ tin cậy nhận diện: "+Math.round(avg*100)+"%");
+      const alt=((info.metas||[]).find(m=>m&&m.alts&&m.alts.length>1)||{}).alts;
+      if(alt)out.push("Cách nghe khác của đoạn đầu: "+alt.slice(1).join(" | "));
+      if(avg<0.6)out.push("→ Độ tin cậy thấp: nói gần micro hơn, bớt tiếng ồn, nói chậm và rõ từng cụm. Nếu vẫn kém, nhập OpenAI key ở Cài đặt để dùng bộ nhận diện chính xác hơn.");
+    }else if(text)out.push("Trình duyệt không báo độ tin cậy cho lần này.");
+  }else if(info.engine==="openai"){
+    out.push("Mức âm lớn nhất: "+Math.round(info.peak*100)+"%");
+    if(info.peak<0.08)out.push("→ Micro thu rất yếu: đưa điện thoại lại gần miệng và kiểm tra micro không bị che.");
+    else if(info.peak>0.97)out.push("→ Âm thanh bị vỡ do quá to: nói nhỏ lại hoặc ra xa micro một chút.");
+  }
+  if(!text)out.push("→ Không thu được chữ nào. Kiểm tra quyền micro, nói to và gần hơn, kiểm tra mạng."+(ios&&standalone&&!S.key?" Trên iPhone, app mở từ màn hình chính thường không dùng được nhận diện của Safari: hãy nhập OpenAI key ở Cài đặt.":""));
+  $("dgRes").textContent=out.join("\n");
+  msg("Xong. Chạm micro để kiểm tra lại.");
+}
+$("dgMic").onclick=()=>sess?end():begin("dg",{lang:$("dgLang").value});
+$("dgX").onclick=()=>{if(sess)return;$("dgSheet").hidden=true;msg("")};
+$("dgSheet").onclick=e=>{if(e.target.id==="dgSheet"&&!sess){$("dgSheet").hidden=true;msg("")}};
+$("dgOpen").onclick=()=>{closeSheet();dgOpen()};
+LANGS.forEach(l=>$("dgLang").add(new Option(l[3]+" "+l[2],l[0])));
 $("mic").onclick=()=>sess?end():begin("tr");
 $("micA").onclick=()=>sess?end():begin("A");
 $("micB").onclick=()=>sess?end():begin("B");
@@ -1153,10 +1344,10 @@ const thSel=$("thSel");
 thSel.add(new Option("Tự động theo nước đến","auto"));
 Object.entries(THEMES).forEach(([id,v])=>thSel.add(new Option(v[0],id)));
 $("gear").onclick=()=>{
-  $("spkTg").checked=S.speak;$("onTg").checked=S.online;$("pcTg").checked=S.punct;thSel.value=S.theme;$("keyIn").value=S.key;$("sheet").hidden=false;
+  $("spkTg").checked=S.speak;$("onTg").checked=S.online;$("pcTg").checked=S.punct;$("enSel").value=S.enV;$("fxTg").checked=S.fix;$("auTg").checked=S.auto;thSel.value=S.theme;$("keyIn").value=S.key;$("sheet").hidden=false;
 };
 const closeSheet=()=>{
-  S.speak=$("spkTg").checked;S.online=$("onTg").checked;S.punct=$("pcTg").checked;S.theme=thSel.value;S.key=$("keyIn").value.trim();
+  S.speak=$("spkTg").checked;S.online=$("onTg").checked;S.punct=$("pcTg").checked;S.enV=$("enSel").value;S.fix=$("fxTg").checked;S.auto=$("auTg").checked;S.theme=thSel.value;S.key=$("keyIn").value.trim();
   persist();$("sheet").hidden=true;applyTheme();
 };
 $("sheetX").onclick=closeSheet;
