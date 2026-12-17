@@ -668,9 +668,9 @@ function dedupeSegs(arr){
   return out;
 }
 function webRec(lang,ui){
-  let base=[],cur=[],interim="",on=false,metas=[];
+  let base=[],cur=[],interim="",on=false,metas=[];const ev={start:false,audio:false,speech:false,err:""};
   const r=new SR();
-  r.lang=bcp(lang);r.continuous=true;r.interimResults=true;r.maxAlternatives=3;
+  r.lang=bcp(lang);r.continuous=true;r.interimResults=true;if(!ios)r.maxAlternatives=3;
   const all=()=>dedupeSegs(base.concat(cur));
   const live=()=>ui.live(all().concat(interim?[interim]:[]).join(" ").trim());
   const flush=()=>{if(interim.trim())cur.push(interim.trim());interim="";base=base.concat(cur);cur=[]};
@@ -679,7 +679,8 @@ function webRec(lang,ui){
     const segs=all();
     return S.punct?fixPunct(segs,lang):segs.join(" ");
   };
-  r.onstart=()=>{if(ui.ready)ui.ready()};
+  r.onstart=()=>{ev.start=true;if(ui.ready)ui.ready()};
+  r.onaudiostart=()=>{ev.audio=true};r.onspeechstart=()=>{ev.speech=true};
   // Dựng lại toàn bộ kết quả của phiên hiện tại mỗi lần, để không bị trùng lặp hay mất chữ
   r.onresult=ev=>{
     const fs=[];let ip="";
@@ -693,11 +694,16 @@ function webRec(lang,ui){
     cur=fs;interim=ip.trim();live();
   };
   r.onend=()=>{if(on){flush();live();setTimeout(()=>{if(on){try{r.start()}catch(e){}}},120)}}; // tự bật lại để nói bao lâu cũng được
-  r.onerror=e=>{if(["not-allowed","service-not-allowed","audio-capture","network","language-not-supported"].includes(e.error)){on=false;ui.error(e.error)}};
+  r.onerror=e=>{ev.err=e.error||"";if(["not-allowed","service-not-allowed","audio-capture","network","language-not-supported"].includes(e.error)){on=false;ui.error(e.error)}};
   return{
     start(){on=true;r.start()},
     reset(){base=[];cur=[];interim="";metas=[];try{r.abort()}catch(e){}},
     info(){return{engine:"browser",metas}},
+    why(){
+      if(!ev.start)return"Trình duyệt chưa bắt đầu nghe được."+(ios&&standalone?" Trên iPhone, app mở từ màn hình chính thường không dùng được nhận diện của Safari. Hãy mở link bằng Safari, hoặc nhập OpenAI key ở ⚙️.":" Hãy kiểm tra quyền micro rồi thử lại.");
+      if(!ev.speech)return"Micro đã mở nhưng không nghe thấy tiếng nói"+(ev.audio?"":" (trình duyệt cũng không báo nhận được âm thanh)")+". Hãy nói to và gần micro hơn, kiểm tra micro không bị che hoặc đang bị app khác dùng.";
+      return"Có nghe thấy tiếng nhưng dịch vụ nhận diện không trả về chữ"+(ev.err?" ("+ev.err+")":"")+". Hãy kiểm tra mạng"+(ios?", bật Đọc chính tả trong Cài đặt iPhone":"")+", hoặc nhập OpenAI key ở ⚙️ để nhận diện ổn định hơn.";
+    },
     stop(){return new Promise(res=>{
       on=false;let fin=false;
       const fn=()=>{if(!fin){fin=true;res(done())}};
@@ -772,7 +778,7 @@ function whisperRec(lang,ui,key,auto){
     mr.start(1000);
   };
   const self={
-    detected:null,
+    detected:null,why:"",
     async start(){stream=await getMic();newMr();meter();if(ui.ready)ui.ready()},
     reset(){
       if(!mr)return;chunksA=[];peak=0;
@@ -782,14 +788,16 @@ function whisperRec(lang,ui,key,auto){
     },
     info(){return{engine:"openai",peak}},
     stop(){return new Promise(res=>{
-      if(!mr){res("");return}
+      if(!mr){self.why="Micro chưa kịp mở khi bạn dừng. Chờ nút chuyển sang đỏ rồi hãy nói.";res("");return}
       mr.onstop=async()=>{
         stopMeter();releaseMicSoon();
         const blob=new Blob(chunksA,{type:mr.mimeType||mime||"audio/webm"});
-        if(blob.size<1500){res("");return}
+        if(blob.size<1500){self.why="Bản ghi trống hoặc quá ngắn: micro không thu được âm thanh. Kiểm tra quyền micro và nói lâu hơn một chút.";res("");return}
         try{
           const x=await transcribe(blob,lang,key,auto);
-          self.detected=x.lang;res(finishText(x.text,x.lang||lang));
+          self.detected=x.lang;
+          if(!x.text)self.why="Đã ghi âm nhưng không nhận ra lời nói nào"+(peak<0.04?" (âm thanh rất nhỏ, hãy nói to và gần micro hơn)":". Hãy nói rõ hơn và kiểm tra đã chọn đúng ngôn ngữ ở ô TỪ")+".";
+          res(finishText(x.text,x.lang||lang));
         }catch(e){ui.error("whisper:"+(e.message||"Lỗi nhận diện."));res("")}
       };
       try{mr.stop()}catch(e){res("")}
@@ -1235,7 +1243,7 @@ function begin(kind,opts){
   const auto=!!(S.auto&&S.key&&(kind==="tr"||kind==="A"||kind==="B"));
   const rec=S.key?whisperRec(lang,ui,S.key,auto):SR?webRec(lang,ui):null;
   if(!rec){msg("Trình duyệt này không hỗ trợ nhận diện giọng nói. Hãy dùng Safari hoặc Chrome, hoặc nhập OpenAI API key ở Cài đặt (⚙️).",true);return}
-  sess={kind,rec,ready:false};setUI();
+  sess={kind,rec,ready:false,t00:Date.now()};setUI();
   msg("Đang mở micro… chờ nút chuyển sang màu đỏ rồi hãy nói");
   setTimeout(()=>{if(sess&&!sess.ready&&!sess.stopping)ui.ready()},2500); // phòng khi trình duyệt không báo sự kiện bắt đầu
   try{
@@ -1245,6 +1253,7 @@ function begin(kind,opts){
 }
 async function end(){
   const s=sess;if(!s||s.stopping)return;
+  if(!s.ready&&Date.now()-s.t00<4000){toast("Đang mở micro, chờ nút chuyển sang đỏ rồi hãy nói");return}
   s.stopping=true;clearInterval(tick);setUI();msg(S.key?"Đang chuyển giọng nói thành chữ…":"Đang xử lý…");
   const dur=s.t0?Math.round((Date.now()-s.t0)/1000):0;
   let text="";
@@ -1264,7 +1273,7 @@ async function end(){
     text=await aiFix(text,kind==="B"?S.to:S.from);
   }
   sess=null;setUI();
-  if(!text){if(!s.failed)msg("Không nghe thấy gì. Hãy thử lại.",true);return}
+  if(!text){if(!s.failed){const w=typeof s.rec.why==="function"?s.rec.why():s.rec.why;msg("Không ra chữ. "+(w||"Hãy thử lại và nói to, rõ hơn."),true)}return}
   if(kind==="tr"){src.value=text;await doTranslate()}
   else if(kind==="pr"){$("prHeard").textContent=text;finishPractice(text)}
   else if(kind==="rp"){$("rpIn").value="";await rpSend(text)}
@@ -1306,6 +1315,7 @@ function dgDone(s,text,dur){
     if(info.peak<0.08)out.push("→ Micro thu rất yếu: đưa điện thoại lại gần miệng và kiểm tra micro không bị che.");
     else if(info.peak>0.97)out.push("→ Âm thanh bị vỡ do quá to: nói nhỏ lại hoặc ra xa micro một chút.");
   }
+  {const w=typeof s.rec.why==="function"?s.rec.why():s.rec.why;if(!text&&w)out.push("→ "+w)}
   if(!text)out.push("→ Không thu được chữ nào. Kiểm tra quyền micro, nói to và gần hơn, kiểm tra mạng."+(ios&&standalone&&!S.key?" Trên iPhone, app mở từ màn hình chính thường không dùng được nhận diện của Safari: hãy nhập OpenAI key ở Cài đặt.":""));
   $("dgRes").textContent=out.join("\n");
   msg("Xong. Chạm micro để kiểm tra lại.");
