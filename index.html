@@ -218,7 +218,7 @@ textarea.txt{width:100%;border:0;background:transparent;color:var(--tx);font-fam
 <section class="view on" id="v-tr">
 <div class="scroll">
 <div class="box">
-<div class="lab"><span>🎙 Bạn vừa nói</span><span><button class="mini" id="cp1">Sao chép</button></span></div>
+<div class="lab"><span>🎙 Bạn vừa nói</span><span><button class="mini" id="kbd">⌨️ Nói bằng bàn phím</button><button class="mini" id="cp1">Sao chép</button></span></div>
 <textarea class="txt" id="src" placeholder="Chữ sẽ hiện ở đây sau khi bạn nhấn kết thúc…"></textarea>
 </div>
 <div class="box outbox">
@@ -670,9 +670,9 @@ function dedupeSegs(arr){
   return out;
 }
 function webRec(lang,ui){
-  let base=[],cur=[],interim="",on=false,metas=[];const ev={start:false,audio:false,speech:false,err:""};
+  let base=[],cur=[],interim="",on=false,metas=[];const ev={start:false,audio:false,speech:false,err:""};let started=false,running=false;
   const r=new SR();
-  r.lang=bcp(lang);r.continuous=true;r.interimResults=true;if(!ios)r.maxAlternatives=3;
+  r.lang=bcp(lang);r.continuous=!ios;r.interimResults=true;if(!ios)r.maxAlternatives=3; // iPhone: chế độ từng câu ổn định hơn
   const all=()=>dedupeSegs(base.concat(cur));
   const live=()=>ui.live(all().concat(interim?[interim]:[]).join(" ").trim());
   const flush=()=>{if(interim.trim())cur.push(interim.trim());interim="";base=base.concat(cur);cur=[]};
@@ -681,7 +681,7 @@ function webRec(lang,ui){
     const segs=all();
     return S.punct?fixPunct(segs,lang):segs.join(" ");
   };
-  r.onstart=()=>{ev.start=true;if(ui.ready)ui.ready()};
+  r.onstart=()=>{ev.start=true;started=true;running=true;if(ui.ready)ui.ready()};
   r.onaudiostart=()=>{ev.audio=true};r.onspeechstart=()=>{ev.speech=true};
   // Dựng lại toàn bộ kết quả của phiên hiện tại mỗi lần, để không bị trùng lặp hay mất chữ
   r.onresult=ev=>{
@@ -695,20 +695,28 @@ function webRec(lang,ui){
     }
     cur=fs;interim=ip.trim();live();
   };
-  r.onend=()=>{if(on){flush();live();setTimeout(()=>{if(on){try{r.start()}catch(e){}}},120)}}; // tự bật lại để nói bao lâu cũng được
+  r.onend=()=>{ // tự bật lại để nói tiếp; nếu điện thoại không cho bật lại thì tự xử lý phần đã nghe
+    running=false;
+    if(!on)return;
+    flush();live();started=false;
+    setTimeout(()=>{if(on){try{r.start()}catch(e){}}},120);
+    setTimeout(()=>{if(on&&!started){on=false;if(ui.auto)ui.auto()}},1600);
+  };
   r.onerror=e=>{ev.err=e.error||"";if(["not-allowed","service-not-allowed","audio-capture","network","language-not-supported"].includes(e.error)){on=false;ui.error(e.error)}};
   return{
     start(){on=true;r.start()},
     reset(){base=[];cur=[];interim="";metas=[];try{r.abort()}catch(e){}},
     info(){return{engine:"browser",metas}},
     why(){
-      if(!ev.start)return"Trình duyệt chưa bắt đầu nghe được."+(ios&&standalone?" Trên iPhone, app mở từ màn hình chính thường không dùng được nhận diện của Safari. Hãy mở link bằng Safari, hoặc nhập OpenAI key ở ⚙️.":" Hãy kiểm tra quyền micro rồi thử lại.");
-      if(!ev.speech)return"Micro đã mở nhưng không nghe thấy tiếng nói"+(ev.audio?"":" (trình duyệt cũng không báo nhận được âm thanh)")+". Hãy nói to và gần micro hơn, kiểm tra micro không bị che hoặc đang bị app khác dùng.";
-      return"Có nghe thấy tiếng nhưng dịch vụ nhận diện không trả về chữ"+(ev.err?" ("+ev.err+")":"")+". Hãy kiểm tra mạng"+(ios?", bật Đọc chính tả trong Cài đặt iPhone":"")+", hoặc nhập OpenAI key ở ⚙️ để nhận diện ổn định hơn.";
+      const kb=navigator.maxTouchPoints>0?" Cách khác: ở tab Dịch, chạm vào ô “Bạn vừa nói” rồi dùng micro trên bàn phím.":"";
+      if(!ev.start)return"Trình duyệt chưa bắt đầu nghe được."+(ios&&standalone?" Trên iPhone, app mở từ màn hình chính thường không dùng được nhận diện của Safari. Hãy mở link bằng Safari, hoặc nhập OpenAI key ở ⚙️.":" Hãy kiểm tra quyền micro rồi thử lại.")+kb;
+      if(!ev.speech)return"Micro đã mở nhưng không nghe thấy tiếng nói"+(ev.audio?"":" (trình duyệt cũng không báo nhận được âm thanh)")+". Hãy nói to và gần micro hơn, kiểm tra micro không bị che hoặc đang bị app khác dùng."+kb;
+      return"Có nghe thấy tiếng nhưng dịch vụ nhận diện không trả về chữ"+(ev.err?" ("+ev.err+")":"")+". Hãy kiểm tra mạng"+(ios?", bật Đọc chính tả trong Cài đặt iPhone":"")+", hoặc nhập OpenAI key ở ⚙️ để nhận diện ổn định hơn."+kb;
     },
     stop(){return new Promise(res=>{
       on=false;let fin=false;
       const fn=()=>{if(!fin){fin=true;res(done())}};
+      if(!running){try{r.stop()}catch(e){}setTimeout(fn,600);return} // đã tự dừng từ trước
       r.onend=fn;try{r.stop()}catch(e){fn()}
       setTimeout(fn,2500); // chờ kết quả cuối từ dịch vụ nhận diện
     })}
@@ -1250,7 +1258,7 @@ const setLevel=v=>{const w=Math.min(100,Math.round(v*140))+"%";document.querySel
 function begin(kind,opts){
   if(sess)return;
   if(!navigator.onLine){msg("Đang offline. Cần có mạng để nhận diện giọng nói và dịch.",true);return}
-  stopSpeak();unlockTTS();
+  stopSpeak();
   const lang=(kind==="pr"||kind==="rp"||kind==="dg")?opts.lang:kind==="B"?S.to:S.from;
   if(kind==="tr"){src.value="";setOut("")}
   if(kind==="pr"){$("prHeard").textContent="";$("prRes").textContent=""}
@@ -1263,7 +1271,8 @@ function begin(kind,opts){
       sess.ready=true;sess.t0=Date.now();setUI();startTimer();
       try{if(navigator.vibrate)navigator.vibrate(25)}catch(e){}
     },
-    level:setLevel
+    level:setLevel,
+    auto:()=>{if(sess&&!sess.stopping){toast("Trình duyệt tự dừng nghe nên app xử lý phần bạn vừa nói");end()}}
   };
   const useKey=!!(S.key&&!keyDown);
   const auto=!!(S.auto&&useKey&&(kind==="tr"||kind==="A"||kind==="B"));
@@ -1310,7 +1319,9 @@ function dgOpen(){
   $("dgLang").value=S.from;$("dgHeard").textContent="";$("dgRes").textContent="";
   const lines=[
     "Bộ nhận diện: "+(S.key&&!keyDown?"OpenAI "+(asrModel||"gpt-4o-transcribe"):S.key&&keyDown?"Trình duyệt (OpenAI đang lỗi, tạm tắt)":SR?"Trình duyệt ("+(ios?"Safari trên iPhone":"Chrome, Edge hoặc Safari")+")":"không có"),
+    "Thiết bị: "+(ios?"iPhone/iPad":/android/i.test(navigator.userAgent)?"Android":"Máy tính")+" · "+(/CriOS/.test(navigator.userAgent)?"Chrome trên iOS":/FxiOS/.test(navigator.userAgent)?"Firefox trên iOS":/EdgiOS|EdgA|Edg\//.test(navigator.userAgent)?"Edge":/Chrome/.test(navigator.userAgent)?"Chrome":/Safari/.test(navigator.userAgent)?"Safari":"trình duyệt khác"),
     "Đang mở bằng: "+(standalone?"app trên màn hình chính":"trình duyệt"),
+    "Hỗ trợ nhận diện của trình duyệt: "+(SR?"có":"không"),
     "Mạng: "+(navigator.onLine?"có":"không"),
     "Giọng tiếng Anh: "+S.enV,
     "Tự chỉnh lỗi bằng AI: "+(S.key&&S.fix?"bật":"tắt")+" · Tự nhận ngôn ngữ: "+(S.key&&S.auto?"bật":"tắt")
@@ -1841,6 +1852,20 @@ $("keyTest").onclick=async()=>{
   }catch(e){out.textContent="✗ "+((e&&e.message)||"Lỗi không rõ")}
   S.key=old;
 };
+
+/* ================= Micro bàn phím và mở khóa giọng đọc ================= */
+let kbdArm=false,ttsOK=false;
+$("kbd").onclick=()=>{
+  if(sess)return;
+  kbdArm=true;src.readOnly=false;src.focus();
+  toast("Chạm biểu tượng micro 🎙 trên bàn phím để nói. Nói xong chạm ra ngoài ô chữ, app sẽ dịch.");
+};
+src.addEventListener("change",()=>{if(kbdArm&&!sess&&src.value.trim()){kbdArm=false;doTranslate()}});
+document.addEventListener("pointerdown",e=>{
+  if(ttsOK)return;
+  if(e.target.closest&&e.target.closest("#mic,#micA,#micB,#prMic,#rpMic,#dgMic,#camBtn"))return; // không phát âm thanh sát lúc mở micro
+  ttsOK=true;unlockTTS();
+},true);
 
 /* ================= Khởi động ================= */
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
