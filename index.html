@@ -220,6 +220,7 @@ textarea.txt{width:100%;border:0;background:transparent;color:var(--tx);font-fam
 <div class="box">
 <div class="lab"><span>🎙 Bạn vừa nói</span><span><button class="mini" id="kbd">⌨️ Nói bằng bàn phím</button><button class="mini" id="cp1">Sao chép</button></span></div>
 <textarea class="txt" id="src" placeholder="Chữ sẽ hiện ở đây sau khi bạn nhấn kết thúc…"></textarea>
+<div class="acts" style="margin-top:4px"><button class="btn sm" id="goTr">Dịch ➜</button><button class="mini" id="clrSrc">Xóa</button></div>
 </div>
 <div class="box outbox">
 <div class="stamp" id="stamp" hidden></div>
@@ -248,6 +249,7 @@ textarea.txt{width:100%;border:0;background:transparent;color:var(--tx);font-fam
 <div class="status"></div>
 <div class="lvlbox" hidden><i></i></div>
 <button class="mini rst" hidden>↺ Xóa và nói lại</button>
+<div class="rpin"><input id="cvIn" type="text" placeholder="Gõ hoặc nói bằng bàn phím…" autocomplete="off"><button class="mini pri" id="cvA"></button><button class="mini" id="cvB"></button></div>
 <div class="cmics"><button class="cmic" id="micA">🎙</button><button class="cmic b" id="micB">🎙</button></div>
 <button class="mini" id="clrChat">Xóa hội thoại</button>
 </div>
@@ -331,6 +333,7 @@ textarea.txt{width:100%;border:0;background:transparent;color:var(--tx);font-fam
 <div class="acts"><button class="mini" id="prHear">🔊 Nghe</button><button class="mini" id="prSlow">🐢 Nghe chậm</button></div>
 <div class="dock"><div class="status"></div><button class="mic" id="prMic" aria-label="Nói theo">🎙</button></div>
 <div class="heard" id="prHeard"></div>
+<div class="rpin" id="prKb" hidden><input id="prIn" type="text" placeholder="Đọc bằng micro bàn phím rồi bấm Chấm" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="mini pri" id="prGo">Chấm</button></div>
 <div class="pres" id="prRes"></div>
 <button class="btn alt" id="prX">Xong</button>
 </div>
@@ -366,6 +369,7 @@ textarea.txt{width:100%;border:0;background:transparent;color:var(--tx);font-fam
 <div class="row"><span>Tự đọc to bản dịch</span><input type="checkbox" id="spkTg"></div>
 <div class="row"><span>Luôn dùng giọng đọc online (Google). Bật nếu máy đọc sai hoặc không ra tiếng.</span><input type="checkbox" id="onTg"></div>
 <div class="row"><span>Tự thêm dấu câu và dấu hỏi vào chữ vừa nói</span><input type="checkbox" id="pcTg"></div>
+<div class="row"><span>Cách nói vào app (iPhone nên chọn micro bàn phím)</span><select id="mmSel" style="width:auto"><option value="auto">Tự động</option><option value="kbd">Micro bàn phím</option><option value="app">Micro của app</option></select></div>
 <div class="row"><span>Giọng tiếng Anh khi nhận diện và đọc</span><select id="enSel" style="width:auto"><option value="en-US">Mỹ</option><option value="en-GB">Anh</option><option value="en-AU">Úc</option><option value="en-IN">Ấn Độ</option></select></div>
 <div class="row"><span>Tự chỉnh lỗi nhận diện bằng AI (cần key)</span><input type="checkbox" id="fxTg"></div>
 <div class="row"><span>Tự nhận ra ngôn ngữ đang nói (cần key)</span><input type="checkbox" id="auTg"></div>
@@ -514,9 +518,9 @@ const L=c=>LANGS.find(l=>l[0]===c)||LANGS[0];
 const lname=c=>L(c)[2],bcp=c=>c==="en"?(S.enV||"en-US"):L(c)[1],flag=c=>L(c)[3],ename=c=>L(c)[4];
 const ld=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}};
 const sv=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const S=Object.assign({from:"vi",to:"en",speak:true,key:"",online:false,punct:true,tone:"auto",theme:"auto",trip:null,enV:"en-US",fix:true,auto:false},ld("vt-set",{}));
+const S=Object.assign({from:"vi",to:"en",speak:true,key:"",online:false,punct:true,tone:"auto",theme:"auto",trip:null,enV:"en-US",fix:true,auto:false,micMode:"auto"},ld("vt-set",{}));
 let hist=ld("vt-hist",[]),vocab=ld("vt-voc",[]),trips=ld("vt-trips",[]),custom=ld("vt-cust",[]),pins=ld("vt-pins",[]),pbc=ld("vt-pbc",{});
-const persist=()=>sv("vt-set",{from:S.from,to:S.to,speak:S.speak,key:S.key,online:S.online,punct:S.punct,tone:S.tone,theme:S.theme,trip:S.trip,enV:S.enV,fix:S.fix,auto:S.auto});
+const persist=()=>sv("vt-set",{from:S.from,to:S.to,speak:S.speak,key:S.key,online:S.online,punct:S.punct,tone:S.tone,theme:S.theme,trip:S.trip,enV:S.enV,fix:S.fix,auto:S.auto,micMode:S.micMode});
 const from=$("from"),to=$("to"),src=$("src"),out=$("out"),chat=$("chat");
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 const standalone=navigator.standalone||matchMedia("(display-mode: standalone)").matches;
@@ -568,6 +572,7 @@ function setUI(){
     if(rec===k)b.textContent=ready?"⏹ Kết thúc":"⏳ Đang mở micro…";
   });
   $("camBtn").disabled=busy;
+  $("cvA").textContent=flag(S.from)+" Gửi";$("cvB").textContent=flag(S.to)+" Gửi";$("cvA").disabled=$("cvB").disabled=busy;
   from.disabled=to.disabled=$("swap").disabled=busy;
   src.readOnly=rec==="tr";
   document.querySelectorAll(".rst").forEach(b=>b.hidden=!(ready&&(rec==="tr"||rec==="A"||rec==="B")));
@@ -1089,6 +1094,7 @@ $("shS").onclick=()=>speak(SH.text,SH.lang);
 const PR={text:"",lang:"en",rom:""};
 function openPractice(text,lang,rom){
   if(!text)return;
+  $("prKb").hidden=!useKbd();$("prIn").value="";
   Object.assign(PR,{text,lang,rom:rom||""});
   $("prT").textContent=text;$("prR").textContent=rom&&NONLATIN.includes(lang)?rom:"";
   $("prHeard").textContent="";$("prRes").textContent="";
@@ -1117,7 +1123,7 @@ function finishPractice(heard){
 }
 $("prHear").onclick=()=>speak(PR.text,PR.lang);
 $("prSlow").onclick=()=>speak(PR.text,PR.lang,true);
-$("prMic").onclick=()=>sess?end():begin("pr",{lang:PR.lang});
+$("prMic").onclick=()=>sess?end():useKbd()?prKbd():begin("pr",{lang:PR.lang});
 const closePrac=()=>{if(sess)return;$("prac").hidden=true;stopSpeak();msg("")};
 $("prX").onclick=closePrac;
 
@@ -1362,9 +1368,9 @@ $("dgX").onclick=()=>{if(sess)return;$("dgSheet").hidden=true;msg("")};
 $("dgSheet").onclick=e=>{if(e.target.id==="dgSheet"&&!sess){$("dgSheet").hidden=true;msg("")}};
 $("dgOpen").onclick=()=>{closeSheet();dgOpen()};
 LANGS.forEach(l=>$("dgLang").add(new Option(l[3]+" "+l[2],l[0])));
-$("mic").onclick=()=>sess?end():begin("tr");
-$("micA").onclick=()=>sess?end():begin("A");
-$("micB").onclick=()=>sess?end():begin("B");
+$("mic").onclick=()=>sess?end():useKbd()?kbdStart():begin("tr");
+$("micA").onclick=()=>sess?end():useKbd()?cvKbd():begin("A");
+$("micB").onclick=()=>sess?end():useKbd()?cvKbd():begin("B");
 function resetRec(){
   const s=sess;if(!s||s.stopping)return;
   try{s.rec.reset()}catch(e){}
@@ -1383,7 +1389,7 @@ function tab(n){
   if(n==="pb")renderPB();
   if(n==="st")renderStudy();
   if(n==="tp"){renderTrips();renderHist()}
-  msg(n==="tr"?"Chạm micro rồi nói. Mẹo: nói từng ý ngắn để dịch chính xác hơn.":n==="cv"?"Chạm micro của bên đang nói":"");
+  msg(n==="tr"?trHint():n==="cv"?(useKbd()?"Gõ hoặc nói bằng bàn phím vào ô, rồi bấm Gửi theo bên đang nói":"Chạm micro của bên đang nói"):"");
 }
 TABS.forEach(k=>$("t-"+k).onclick=()=>tab(k));
 
@@ -1391,12 +1397,12 @@ const thSel=$("thSel");
 thSel.add(new Option("Tự động theo nước đến","auto"));
 Object.entries(THEMES).forEach(([id,v])=>thSel.add(new Option(v[0],id)));
 $("gear").onclick=()=>{
-  $("spkTg").checked=S.speak;$("onTg").checked=S.online;$("pcTg").checked=S.punct;$("enSel").value=S.enV;$("fxTg").checked=S.fix;$("auTg").checked=S.auto;thSel.value=S.theme;$("keyIn").value=S.key;$("sheet").hidden=false;
+  $("spkTg").checked=S.speak;$("onTg").checked=S.online;$("pcTg").checked=S.punct;$("enSel").value=S.enV;$("mmSel").value=S.micMode;$("fxTg").checked=S.fix;$("auTg").checked=S.auto;thSel.value=S.theme;$("keyIn").value=S.key;$("sheet").hidden=false;
 };
 const closeSheet=()=>{
   keyDown=false;
-  S.speak=$("spkTg").checked;S.online=$("onTg").checked;S.punct=$("pcTg").checked;S.enV=$("enSel").value;S.fix=$("fxTg").checked;S.auto=$("auTg").checked;S.theme=thSel.value;S.key=$("keyIn").value.trim();
-  persist();$("sheet").hidden=true;applyTheme();
+  S.speak=$("spkTg").checked;S.online=$("onTg").checked;S.punct=$("pcTg").checked;S.enV=$("enSel").value;S.micMode=$("mmSel").value;S.fix=$("fxTg").checked;S.auto=$("auTg").checked;S.theme=thSel.value;S.key=$("keyIn").value.trim();
+  persist();$("sheet").hidden=true;applyTheme();if($("v-tr").classList.contains("on"))msg(trHint());
 };
 $("sheetX").onclick=closeSheet;
 $("sheet").onclick=e=>{if(e.target.id==="sheet")closeSheet()};
@@ -1827,7 +1833,7 @@ async function rpSend(text){
 }
 $("rpSend").onclick=()=>{const t=$("rpIn").value;$("rpIn").value="";rpSend(t)};
 $("rpIn").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();$("rpSend").click()}};
-$("rpMic").onclick=()=>sess?end():begin("rp",{lang:S.to});
+$("rpMic").onclick=()=>sess?end():useKbd()?(toast("Bấm 🎙 trên bàn phím để nói, rồi bấm Gửi"),$("rpIn").focus()):begin("rp",{lang:S.to});
 $("rpHintBtn").onclick=async()=>{
   if(RP.busy||!RP.sc)return;if(needKey())return;
   $("rpSug").textContent="";toast("Đang nghĩ gợi ý…");
@@ -1855,11 +1861,25 @@ $("keyTest").onclick=async()=>{
 
 /* ================= Micro bàn phím và mở khóa giọng đọc ================= */
 let kbdArm=false,ttsOK=false;
-$("kbd").onclick=()=>{
+// iPhone thường không cho trang web dùng micro riêng, nên mặc định dùng micro của bàn phím
+function useKbd(){return S.micMode==="kbd"||(S.micMode==="auto"&&ios&&!(S.key&&!keyDown))}
+function trHint(){return useKbd()?"Chạm micro, rồi bấm biểu tượng 🎙 trên bàn phím để nói. Xong bấm Dịch ➜.":"Chạm micro rồi nói. Mẹo: nói từng ý ngắn để dịch chính xác hơn."}
+function kbdStart(){
   if(sess)return;
-  kbdArm=true;src.readOnly=false;src.focus();
-  toast("Chạm biểu tượng micro 🎙 trên bàn phím để nói. Nói xong chạm ra ngoài ô chữ, app sẽ dịch.");
-};
+  src.value="";setOut("");kbdArm=true;src.readOnly=false;src.focus();
+  msg("Bấm biểu tượng 🎙 ở góc dưới bàn phím để nói. Nói xong bấm Dịch ➜.");
+  toast("Bấm 🎙 trên bàn phím để nói");
+}
+function cvKbd(){toast("Bấm 🎙 trên bàn phím để nói, rồi bấm Gửi theo bên đang nói");$("cvIn").focus()}
+function prKbd(){$("prKb").hidden=false;toast("Bấm 🎙 trên bàn phím, đọc câu, rồi bấm Chấm");$("prIn").focus()}
+$("kbd").onclick=kbdStart;
+$("goTr").onclick=()=>{kbdArm=false;src.blur();doTranslate()};
+$("clrSrc").onclick=()=>{src.value="";setOut("");src.focus()};
+function cvSend(kind){const t=$("cvIn").value.trim();if(!t||sess)return;$("cvIn").value="";$("cvIn").blur();convTurn(kind,t)}
+$("cvA").onclick=()=>cvSend("A");$("cvB").onclick=()=>cvSend("B");
+$("cvIn").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();cvSend("A")}};
+$("prGo").onclick=()=>{const t=$("prIn").value.trim();if(!t){toast("Hãy đọc câu bằng micro bàn phím trước");return}$("prIn").blur();$("prHeard").textContent=t;finishPractice(t)};
+$("prIn").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();$("prGo").click()}};
 src.addEventListener("change",()=>{if(kbdArm&&!sess&&src.value.trim()){kbdArm=false;doTranslate()}});
 document.addEventListener("pointerdown",e=>{
   if(ttsOK)return;
