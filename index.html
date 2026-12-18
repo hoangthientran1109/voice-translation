@@ -374,6 +374,8 @@ textarea.txt{width:100%;border:0;background:transparent;color:var(--tx);font-fam
 <div>OpenAI API key (không bắt buộc)</div>
 <div class="note">Key mở khóa: nhận diện giọng nói ổn định trên iPhone, chọn mức lịch sự hoặc thân mật, dịch ảnh bằng camera và nhập vai hội thoại với AI. Key chỉ lưu trong máy bạn, chỉ gửi tới OpenAI. Ghi âm khoảng 0,006 USD mỗi phút, dịch có chọn mức lịch sự rất rẻ.</div>
 <input type="password" id="keyIn" placeholder="sk-…" autocomplete="off" autocapitalize="off" spellcheck="false">
+<button class="btn alt" id="keyTest" style="margin-top:8px">Thử key</button>
+<div class="note" id="keyRes" style="white-space:pre-wrap"></div>
 </div>
 <button class="btn alt" id="dgOpen">🛠 Kiểm tra giọng nói</button>
 <button class="btn alt" id="bkOpen">💾 Sao lưu và khôi phục</button>
@@ -569,7 +571,7 @@ function setUI(){
   from.disabled=to.disabled=$("swap").disabled=busy;
   src.readOnly=rec==="tr";
   document.querySelectorAll(".rst").forEach(b=>b.hidden=!(ready&&(rec==="tr"||rec==="A"||rec==="B")));
-  document.querySelectorAll(".lvlbox").forEach(b=>b.hidden=!(ready&&S.key&&rec));
+  document.querySelectorAll(".lvlbox").forEach(b=>b.hidden=!(ready&&sess&&sess.useKey&&rec));
 }
 function startTimer(){
   const t0=Date.now();clearInterval(tick);
@@ -731,34 +733,52 @@ function releaseMicSoon(){
   micTimer=setTimeout(()=>{if(micStream){micStream.getTracks().forEach(t=>t.stop());micStream=null}},15000);
 }
 const WLANG={english:"en",vietnamese:"vi",chinese:"zh-CN",japanese:"ja",korean:"ko",french:"fr",german:"de",spanish:"es",portuguese:"pt",italian:"it",russian:"ru",thai:"th",indonesian:"id"};
-const httpErr=s=>new Error(s===401?"OpenAI API key không đúng.":s===429?"OpenAI báo hết hạn mức hoặc gửi quá nhanh.":"OpenAI báo lỗi "+s+".");
+let keyDown=false; // key OpenAI đang lỗi: tạm dùng nhận diện của trình duyệt
 let asrModel=null;
+async function apiErr(r){
+  let code="",msg0="";
+  try{const j=await r.json();if(j&&j.error){code=j.error.code||j.error.type||"";msg0=j.error.message||""}}catch(e){}
+  const m=r.status===401?"OpenAI báo key không đúng hoặc đã bị xóa."
+    :(r.status===429&&/quota|billing/i.test(code+" "+msg0))?"Key đúng nhưng đã hết credit. Vào platform.openai.com → Billing để nạp tiền."
+    :r.status===429?"OpenAI báo gửi quá nhanh, hãy thử lại sau vài giây."
+    :r.status===403?"OpenAI từ chối truy cập"+(code?" ("+code+")":"")+". Kiểm tra key và quyền dùng mô hình."
+    :"OpenAI báo lỗi "+r.status+(code?" ("+code+")":"")+".";
+  const e=new Error(m);e.status=r.status;return e;
+}
+async function oai(url,opts){
+  let r;
+  try{r=await fetch(url,opts)}
+  catch(e){
+    const er=new Error("Không kết nối được tới OpenAI. Mạng, VPN hoặc trình chặn quảng cáo có thể đang chặn api.openai.com. (chi tiết: "+((e&&e.message)||"lỗi mạng")+")");
+    er.net=true;throw er;
+  }
+  if(!r.ok)throw await apiErr(r);
+  return r;
+}
 async function transcribe(blob,lang,key,auto){
   const ext=blob.type.includes("mp4")?"m4a":blob.type.includes("ogg")?"ogg":"webm";
   const call=(model,withLang,fmt)=>{
     const fd=new FormData();
     fd.append("file",blob,"audio."+ext);fd.append("model",model);fd.append("response_format",fmt);
     if(withLang)fd.append("language",lang.split("-")[0]);
-    return fetch("https://api.openai.com/v1/audio/transcriptions",{method:"POST",headers:{Authorization:"Bearer "+key},body:fd});
+    return oai("https://api.openai.com/v1/audio/transcriptions",{method:"POST",headers:{Authorization:"Bearer "+key},body:fd});
   };
   if(auto){ // tự nhận ngôn ngữ: whisper-1 trả về cả tên ngôn ngữ
     const r=await call("whisper-1",false,"verbose_json");
-    if(!r.ok)throw httpErr(r.status);
     const j=await r.json();
     return{text:(j.text||"").trim(),lang:WLANG[String(j.language||"").toLowerCase()]||null};
   }
   const models=asrModel&&asrModel!=="whisper-1"?[asrModel,"whisper-1"]:asrModel?[asrModel]:["gpt-4o-transcribe","whisper-1"];
-  let status=0;
+  let lastErr=null;
   for(const m of models){
-    const r=await call(m,true,m==="whisper-1"?"text":"json");
-    if(r.ok){
+    try{
+      const r=await call(m,true,m==="whisper-1"?"text":"json");
       asrModel=m;
       const t=m==="whisper-1"?await r.text():(await r.json()).text;
       return{text:String(t||"").trim(),lang:null};
-    }
-    status=r.status;if(status===401||status===429)break;
+    }catch(e){lastErr=e;if(e.net||e.status===401||e.status===429)break} // lỗi mạng hoặc key: thử mô hình khác cũng vô ích
   }
-  throw httpErr(status);
+  throw lastErr||new Error("Không nhận diện được.");
 }
 function whisperRec(lang,ui,key,auto){
   let mr,stream,ctx,raf,peak=0,chunksA=[];const mime=pickMime();
@@ -794,11 +814,16 @@ function whisperRec(lang,ui,key,auto){
         const blob=new Blob(chunksA,{type:mr.mimeType||mime||"audio/webm"});
         if(blob.size<1500){self.why="Bản ghi trống hoặc quá ngắn: micro không thu được âm thanh. Kiểm tra quyền micro và nói lâu hơn một chút.";res("");return}
         try{
-          const x=await transcribe(blob,lang,key,auto);
+          let x;
+          try{x=await transcribe(blob,lang,key,auto)}
+          catch(e0){if(e0.net){await new Promise(rr=>setTimeout(rr,900));x=await transcribe(blob,lang,key,auto)}else throw e0}
           self.detected=x.lang;
           if(!x.text)self.why="Đã ghi âm nhưng không nhận ra lời nói nào"+(peak<0.04?" (âm thanh rất nhỏ, hãy nói to và gần micro hơn)":". Hãy nói rõ hơn và kiểm tra đã chọn đúng ngôn ngữ ở ô TỪ")+".";
           res(finishText(x.text,x.lang||lang));
-        }catch(e){ui.error("whisper:"+(e.message||"Lỗi nhận diện."));res("")}
+        }catch(e){
+          if(e.net||e.status===401||e.status===429||e.status===403)keyDown=true;
+          ui.error("whisper:"+(e.message||"Lỗi nhận diện.")+(keyDown?" Lần sau app tạm dùng nhận diện của trình duyệt. Mở ⚙️ → Thử key để kiểm tra.":""));res("");
+        }
       };
       try{mr.stop()}catch(e){res("")}
     })}
@@ -807,7 +832,7 @@ function whisperRec(lang,ui,key,auto){
 }
 // Dùng AI sửa lỗi nghe nhầm (từ đồng âm, dính chữ, thiếu dấu) mà không diễn đạt lại câu
 async function aiFix(text,lang){
-  if(!S.key||!S.fix||!text||text.length<4||!navigator.onLine)return text;
+  if(!S.key||keyDown||!S.fix||!text||text.length<4||!navigator.onLine)return text;
   try{
     const j=await gptJSON([
       {role:"system",content:"You correct speech-recognition output. The speaker uses "+ename(lang)+" (accent may vary; the speaker may be a teacher or traveler). Fix ONLY likely recognition errors: misheard words (choose the word that makes sense in context), wrongly split or merged words, missing diacritics, and punctuation including question marks. Do NOT rephrase, translate, summarize, or add or remove content. If the text already looks correct, return it unchanged. Reply ONLY with JSON: {\"t\":\"...\"}"},
@@ -1240,10 +1265,11 @@ function begin(kind,opts){
     },
     level:setLevel
   };
-  const auto=!!(S.auto&&S.key&&(kind==="tr"||kind==="A"||kind==="B"));
-  const rec=S.key?whisperRec(lang,ui,S.key,auto):SR?webRec(lang,ui):null;
+  const useKey=!!(S.key&&!keyDown);
+  const auto=!!(S.auto&&useKey&&(kind==="tr"||kind==="A"||kind==="B"));
+  const rec=useKey?whisperRec(lang,ui,S.key,auto):SR?webRec(lang,ui):null;
   if(!rec){msg("Trình duyệt này không hỗ trợ nhận diện giọng nói. Hãy dùng Safari hoặc Chrome, hoặc nhập OpenAI API key ở Cài đặt (⚙️).",true);return}
-  sess={kind,rec,ready:false,t00:Date.now()};setUI();
+  sess={kind,rec,ready:false,t00:Date.now(),useKey};setUI();
   msg("Đang mở micro… chờ nút chuyển sang màu đỏ rồi hãy nói");
   setTimeout(()=>{if(sess&&!sess.ready&&!sess.stopping)ui.ready()},2500); // phòng khi trình duyệt không báo sự kiện bắt đầu
   try{
@@ -1254,7 +1280,7 @@ function begin(kind,opts){
 async function end(){
   const s=sess;if(!s||s.stopping)return;
   if(!s.ready&&Date.now()-s.t00<4000){toast("Đang mở micro, chờ nút chuyển sang đỏ rồi hãy nói");return}
-  s.stopping=true;clearInterval(tick);setUI();msg(S.key?"Đang chuyển giọng nói thành chữ…":"Đang xử lý…");
+  s.stopping=true;clearInterval(tick);setUI();msg(s.useKey?"Đang chuyển giọng nói thành chữ…":"Đang xử lý…");
   const dur=s.t0?Math.round((Date.now()-s.t0)/1000):0;
   let text="";
   try{text=await s.rec.stop()}catch(e){}
@@ -1268,7 +1294,7 @@ async function end(){
       if(det===S.from)kind="A";else if(det===S.to)kind="B";
     }
   }
-  if(text&&(kind==="tr"||kind==="A"||kind==="B")&&S.fix&&S.key){
+  if(text&&(kind==="tr"||kind==="A"||kind==="B")&&S.fix&&S.key&&!keyDown){
     msg("Đang chỉnh lỗi nhận diện…");
     text=await aiFix(text,kind==="B"?S.to:S.from);
   }
@@ -1283,7 +1309,7 @@ async function end(){
 function dgOpen(){
   $("dgLang").value=S.from;$("dgHeard").textContent="";$("dgRes").textContent="";
   const lines=[
-    "Bộ nhận diện: "+(S.key?"OpenAI "+(asrModel||"gpt-4o-transcribe"):SR?"Trình duyệt ("+(ios?"Safari trên iPhone":"Chrome, Edge hoặc Safari")+")":"không có"),
+    "Bộ nhận diện: "+(S.key&&!keyDown?"OpenAI "+(asrModel||"gpt-4o-transcribe"):S.key&&keyDown?"Trình duyệt (OpenAI đang lỗi, tạm tắt)":SR?"Trình duyệt ("+(ios?"Safari trên iPhone":"Chrome, Edge hoặc Safari")+")":"không có"),
     "Đang mở bằng: "+(standalone?"app trên màn hình chính":"trình duyệt"),
     "Mạng: "+(navigator.onLine?"có":"không"),
     "Giọng tiếng Anh: "+S.enV,
@@ -1357,6 +1383,7 @@ $("gear").onclick=()=>{
   $("spkTg").checked=S.speak;$("onTg").checked=S.online;$("pcTg").checked=S.punct;$("enSel").value=S.enV;$("fxTg").checked=S.fix;$("auTg").checked=S.auto;thSel.value=S.theme;$("keyIn").value=S.key;$("sheet").hidden=false;
 };
 const closeSheet=()=>{
+  keyDown=false;
   S.speak=$("spkTg").checked;S.online=$("onTg").checked;S.punct=$("pcTg").checked;S.enV=$("enSel").value;S.fix=$("fxTg").checked;S.auto=$("auTg").checked;S.theme=thSel.value;S.key=$("keyIn").value.trim();
   persist();$("sheet").hidden=true;applyTheme();
 };
@@ -1476,9 +1503,8 @@ $("bkRestore").onclick=()=>bkRestore($("bkPaste").value.trim());
 
 /* ================= OpenAI dùng chung ================= */
 async function gptJSON(messages,opts){
-  const r=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+S.key},
+  const r=await oai("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+S.key},
     body:JSON.stringify(Object.assign({model:"gpt-4o-mini",temperature:0.4,response_format:{type:"json_object"},messages},opts||{}))});
-  if(!r.ok)throw new Error(r.status===401?"OpenAI API key không đúng.":r.status===429?"OpenAI báo hết hạn mức hoặc gửi quá nhanh.":"OpenAI báo lỗi "+r.status+".");
   const j=await r.json();
   return JSON.parse(j.choices[0].message.content);
 }
@@ -1802,6 +1828,19 @@ $("rpHintBtn").onclick=async()=>{
 $("rpLv").onclick=e=>{const l=e.target.dataset&&e.target.dataset.l;if(!l)return;RP.level=l;$("rpLv").querySelectorAll("button").forEach(b=>b.classList.toggle("on",b.dataset.l===l))};
 $("rpX").onclick=()=>{if(sess)return;$("rp").hidden=true;stopSpeak();msg("")};
 $("stRp").onclick=openRp;
+
+/* ================= Thử key ================= */
+$("keyTest").onclick=async()=>{
+  const k=$("keyIn").value.trim(),out=$("keyRes");
+  if(!k){out.textContent="Hãy dán key vào ô phía trên trước.";return}
+  out.textContent="Đang thử key…";
+  const old=S.key;S.key=k;
+  try{
+    await gptJSON([{role:"user",content:"Reply with JSON {\"ok\":true}"}],{max_tokens:20,temperature:0});
+    out.textContent="✓ Key hoạt động. Có thể dùng để nhận diện giọng nói.";keyDown=false;
+  }catch(e){out.textContent="✗ "+((e&&e.message)||"Lỗi không rõ")}
+  S.key=old;
+};
 
 /* ================= Khởi động ================= */
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
